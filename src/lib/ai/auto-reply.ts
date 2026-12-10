@@ -14,6 +14,11 @@ import {
 import { sendTypingIndicator } from '@/lib/whatsapp/meta-api'
 import { checkRateLimit, RATE_LIMITS } from '@/lib/rate-limit'
 import { addContactTagAndDispatch } from '@/lib/contacts/tag-events'
+import {
+  fichaParaPrompt,
+  loadMemory,
+  updateContactMemory,
+} from '@/lib/powerflow/memory'
 
 interface DispatchArgs {
   /** Tenancy key — drives config, contact, and whatsapp_config lookups. */
@@ -105,8 +110,13 @@ export async function dispatchInboundToAiReply(
       .eq('id', conversationId)
       .maybeSingle()
     if (convErr || !conv) return
-    if (conv.assigned_agent_id) return // a human owns this thread
-    if (conv.ai_autoreply_disabled) return // handed off / turned off here
+    if (conv.assigned_agent_id || conv.ai_autoreply_disabled) {
+      // A human owns this thread: the bot stays quiet, but Power Flow
+      // still keeps the contact's ficha up to date for them.
+      const humanThread = await buildConversationContext(db, conversationId)
+      await updateContactMemory({ db, config, accountId, contactId, messages: humanThread })
+      return
+    }
     // Cheap early-out; the authoritative cap check is the atomic claim
     // below (this read can race a concurrent inbound).
     if (conv.ai_reply_count >= config.autoReplyMaxPerConversation) return
@@ -151,6 +161,7 @@ export async function dispatchInboundToAiReply(
     // Power Flow: tell the model the customer's WhatsApp name and
     // whether the bot has already replied in this thread, so the first
     // reply can greet the customer by name.
+    const memoryText = fichaParaPrompt(await loadMemory(db, contactId))
     const { data: contactRow } = await db
       .from('contacts')
       .select('name')
@@ -160,7 +171,8 @@ export async function dispatchInboundToAiReply(
     const alreadyReplied = messages.some((m) => m.role === 'assistant')
     const customerContext =
       `DATOS DE ESTE CLIENTE\n- Nombre en WhatsApp: ${contactName || '(sin nombre)'}\n` +
-      `- Ya le contestaste antes en esta conversación: ${alreadyReplied ? 'sí' : 'no (es tu primer mensaje: saludalo por su nombre)'}`
+      `- Ya le contestaste antes en esta conversación: ${alreadyReplied ? 'sí' : 'no (es tu primer mensaje: saludalo por su nombre)'}` +
+      (memoryText ? `\n\n${memoryText}` : '')
 
     const systemPrompt = buildSystemPrompt({
       userPrompt: [config.systemPrompt, customerContext].filter(Boolean).join('\n\n'),
@@ -234,7 +246,10 @@ export async function dispatchInboundToAiReply(
       // Power Flow: if the model wrote a short message to the customer
       // along with the handoff sentinel, still send it so the customer
       // isn't left on read. Without text, stop here as before.
-      if (!text) return
+      if (!text) {
+        await updateContactMemory({ db, config, accountId, contactId, messages })
+        return
+      }
     }
 
     if (
@@ -273,6 +288,15 @@ export async function dispatchInboundToAiReply(
       contactId,
       text,
       aiGenerated: true,
+    })
+
+    // Power Flow: refresh the contact's ficha with what was just said.
+    await updateContactMemory({
+      db,
+      config,
+      accountId,
+      contactId,
+      messages: [...messages, { role: 'assistant', content: text }],
     })
   } catch (err) {
     console.error('[ai auto-reply] dispatch failed:', err)
