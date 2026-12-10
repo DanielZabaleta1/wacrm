@@ -212,7 +212,10 @@ export async function dispatchInboundToAiReply(
           .eq('id', conversationId)
           .is('assigned_agent_id', null)
       }
-      return
+      // Power Flow: if the model wrote a short message to the customer
+      // along with the handoff sentinel, still send it so the customer
+      // isn't left on read. Without text, stop here as before.
+      if (!text) return
     }
 
     if (
