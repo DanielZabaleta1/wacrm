@@ -827,6 +827,31 @@ async function runStep(step: AutomationStep, args: ExecuteArgs): Promise<string>
             })
             .map((k) => String(cfg.variables![k]))
         : []
+      // Power Flow: when no variables were configured but the template
+      // body uses {{1}}, fill it with the contact's first name so Meta
+      // doesn't reject the send for a missing parameter.
+      if (params.length === 0) {
+        const { data: tpl } = await db
+          .from('message_templates')
+          .select('body_text')
+          .eq('account_id', args.automation.account_id)
+          .eq('name', cfg.template_name)
+          .limit(1)
+          .maybeSingle()
+        if (tpl?.body_text && /\{\{\s*1\s*\}\}/.test(tpl.body_text)) {
+          const { data: contact } = await db
+            .from('contacts')
+            .select('name')
+            .eq('id', args.contactId)
+            .maybeSingle()
+          const first = String(contact?.name ?? '').trim().split(/\s+/)[0] ?? ''
+          const looksLikeName = /^[\p{L}]{2,20}$/u.test(first)
+          const pretty = looksLikeName
+            ? first.charAt(0).toLocaleUpperCase('es') + first.slice(1).toLocaleLowerCase('es')
+            : 'qué tal'
+          params.push(pretty)
+        }
+      }
       const { whatsapp_message_id } = await engineSendTemplate({
         accountId: args.automation.account_id,
         userId: args.automation.user_id,
@@ -1166,11 +1191,27 @@ async function evaluateCondition(cfg: ConditionStepConfig, args: ExecuteArgs): P
       // contact_tags has no account_id column (its RLS keys off the parent
       // contact), so tenant scoping here relies on the contact-ownership
       // guard in runAutomationsForTrigger.
+      // Power Flow: the builder's operand is a free-text box, so people
+      // type the tag NAME. Accept a name too and resolve it to the
+      // account's tag id; a uuid keeps working as before.
+      let tagId = String(cfg.operand)
+      if (!/^[0-9a-f-]{36}$/i.test(tagId)) {
+        const { data: tagRows } = await db
+          .from('tags')
+          .select('id, name')
+          .eq('account_id', args.automation.account_id)
+        const wanted = tagId.trim().toLocaleLowerCase('es')
+        const match = (tagRows ?? []).find(
+          (r) => String(r.name).trim().toLocaleLowerCase('es') === wanted,
+        )
+        if (!match) return false
+        tagId = match.id
+      }
       const { count } = await db
         .from('contact_tags')
         .select('id', { count: 'exact', head: true })
         .eq('contact_id', args.contactId)
-        .eq('tag_id', cfg.operand)
+        .eq('tag_id', tagId)
       return (count ?? 0) > 0
     }
     case 'contact_field': {
