@@ -64,6 +64,23 @@ export async function dispatchInboundToAiReply(
     const config = await loadAiConfig(db, accountId)
     if (!config || !config.autoReplyEnabled) return
 
+    // Power Flow: wait a few seconds so a customer who sends several
+    // messages in a row gets ONE reply to all of them. Only the newest
+    // inbound message of the conversation goes on; older ones stand down.
+    if (inboundMessageId) {
+      const waitMs = Number(process.env.AI_AUTOREPLY_DEBOUNCE_MS ?? 15000)
+      if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs))
+      const { data: newest } = await db
+        .from('messages')
+        .select('message_id')
+        .eq('conversation_id', conversationId)
+        .eq('sender_type', 'customer')
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle()
+      if (newest?.message_id && newest.message_id !== inboundMessageId) return
+    }
+
     // Deterministic, user-configured responders win over the LLM — the
     // caller already excludes messages a Flow consumed. Message-level
     // automations (`new_message_received` / `keyword_match`) are
