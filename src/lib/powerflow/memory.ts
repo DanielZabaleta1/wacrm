@@ -69,6 +69,7 @@ export function fichaParaPrompt(row: MemoryRow | null): string {
     lineas.push(`- ${label}: ${String(v)}`)
   }
   add('Estado', f.estado)
+  add('Cómo es (adaptate)', f.estilo)
   add('Meta', f.meta)
   add('Salud', f.salud)
   add('Personas', f.personas)
@@ -95,6 +96,7 @@ Campos (todos opcionales, en español, cortos):
 {
   "estado": uno de "Nuevo","Contestado","Agendó","No vino","Vino","Inscrito","No interesado","Enero",
   "nombre": primer nombre si lo dijo,
+  "estilo": cómo es al escribir y cómo conviene tratarla, en pocas palabras (por ejemplo "bromista, usa jaja y emojis", "seria y formal, usa usted", "curiosa, pregunta mucho", "tímida o insegura, mensajes cortos", "apurada, respuestas de una palabra"),
   "meta": qué quiere lograr,
   "salud": lesiones o condiciones que contó,
   "personas": cuántas personas vienen (número),
@@ -132,7 +134,7 @@ function sanear(nueva: Record<string, unknown>, anterior: Ficha): Ficha {
   const str = (v: unknown, max = 300) =>
     typeof v === 'string' ? v.trim().slice(0, max) : undefined
   const keys: (keyof Ficha)[] = [
-    'nombre', 'meta', 'salud', 'acompanante', 'preferencia', 'cita_hora',
+    'nombre', 'estilo', 'meta', 'salud', 'acompanante', 'preferencia', 'cita_hora',
     'cita_clase', 'oferta', 'objecion', 'ya_dijimos', 'nos_dijo', 'falta',
   ]
   for (const k of keys) {

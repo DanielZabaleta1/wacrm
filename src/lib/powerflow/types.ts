@@ -18,6 +18,7 @@ export const ESTADOS_HUMANOS: ReadonlySet<string> = new Set(['No vino', 'Vino', 
 export interface Ficha {
   estado?: PfEstado
   nombre?: string
+  estilo?: string
   meta?: string
   salud?: string
   personas?: number

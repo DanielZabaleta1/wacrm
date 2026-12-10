@@ -108,6 +108,7 @@ export function FichaCard({ contactId }: { contactId: string }) {
         <div className="mt-3 space-y-1.5 px-1">
           {dato("Cita", cita || null)}
           {dato("Próximo", f.proximo ? fechaCorta(f.proximo) : null)}
+          {dato("Estilo", f.estilo)}
           {dato("Meta", f.meta)}
           {dato("Salud", f.salud)}
           {dato("Personas", f.personas && f.personas > 1 ? `${f.personas}${f.acompanante ? ` (con ${f.acompanante})` : ""}` : null)}
