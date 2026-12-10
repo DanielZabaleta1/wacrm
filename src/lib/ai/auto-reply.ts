@@ -130,8 +130,22 @@ export async function dispatchInboundToAiReply(
       latestUserMessage(messages),
     )
 
+    // Power Flow: tell the model the customer's WhatsApp name and
+    // whether the bot has already replied in this thread, so the first
+    // reply can greet the customer by name.
+    const { data: contactRow } = await db
+      .from('contacts')
+      .select('name')
+      .eq('id', contactId)
+      .maybeSingle()
+    const contactName = (contactRow?.name ?? '').trim()
+    const alreadyReplied = messages.some((m) => m.role === 'assistant')
+    const customerContext =
+      `DATOS DE ESTE CLIENTE\n- Nombre en WhatsApp: ${contactName || '(sin nombre)'}\n` +
+      `- Ya le contestaste antes en esta conversación: ${alreadyReplied ? 'sí' : 'no (es tu primer mensaje: saludalo por su nombre)'}`
+
     const systemPrompt = buildSystemPrompt({
-      userPrompt: config.systemPrompt,
+      userPrompt: [config.systemPrompt, customerContext].filter(Boolean).join('\n\n'),
       mode: 'auto_reply',
       knowledge,
     })
