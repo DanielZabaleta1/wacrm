@@ -13,6 +13,7 @@ import {
 } from '@/lib/flows/meta-send'
 import { sendTypingIndicator } from '@/lib/whatsapp/meta-api'
 import { checkRateLimit, RATE_LIMITS } from '@/lib/rate-limit'
+import { addContactTagAndDispatch } from '@/lib/contacts/tag-events'
 
 interface DispatchArgs {
   /** Tenancy key — drives config, contact, and whatsapp_config lookups. */
@@ -167,11 +168,29 @@ export async function dispatchInboundToAiReply(
       knowledge,
     })
 
-    const { text, handoff, usage } = await generateReply({
+    const generated = await generateReply({
       config,
       systemPrompt,
       messages,
     })
+    const { handoff, usage } = generated
+
+    // Power Flow: the model can tag the contact by writing [[TAG:Name]]
+    // anywhere in its reply (e.g. [[TAG:Agendó]] on a confirmed booking).
+    // Markers are stripped from the customer-facing text; only tags that
+    // already exist in this account are applied, so the model can't
+    // invent new ones.
+    const tagNames = Array.from(
+      generated.text.matchAll(/\[\[TAG:([^\]]{1,40})\]\]/g),
+      (m) => m[1].trim(),
+    )
+    const text = generated.text
+      .replace(/\[\[TAG:[^\]]{1,40}\]\]/g, '')
+      .replace(/[ \t]+\n/g, '\n')
+      .trim()
+    if (tagNames.length > 0) {
+      await applyModelTags(db, accountId, contactId, tagNames)
+    }
 
     // Record token spend on the account's BYO key. Fire-and-forget so it
     // never adds latency to the customer-facing send: `logAiUsage`
@@ -298,5 +317,33 @@ async function showTypingIndicator(
     })
   } catch (err) {
     console.warn('[ai auto-reply] typing indicator failed (continuing):', err)
+  }
+}
+
+/** Apply tags the model asked for, matched by name (case-insensitive)
+ *  against the account's existing tags. Never throws. */
+async function applyModelTags(
+  db: ReturnType<typeof supabaseAdmin>,
+  accountId: string,
+  contactId: string,
+  names: string[],
+): Promise<void> {
+  try {
+    const { data: tags } = await db
+      .from('tags')
+      .select('id, name')
+      .eq('account_id', accountId)
+    const wanted = new Set(names.map((n) => n.toLocaleLowerCase('es')))
+    for (const tag of tags ?? []) {
+      if (!wanted.has(String(tag.name).toLocaleLowerCase('es'))) continue
+      await addContactTagAndDispatch({
+        db,
+        accountId,
+        contactId,
+        tagId: tag.id,
+      })
+    }
+  } catch (err) {
+    console.warn('[ai auto-reply] applying model tags failed (continuing):', err)
   }
 }
